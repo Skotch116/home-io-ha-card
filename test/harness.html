@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home.io Card test</title>
+<!-- The card on a pretend dashboard, with a pretend `hass`: a few entities matching the Example House's markers
+     (homeio-web/example/plan.json), and a callService that logs each call and changes the state as Home Assistant would.
+     Serve a folder holding this file, the assembled card under hacsfiles/home-io-card/ and a house under local/homeio/:
+       python3 -m http.server 8123
+     then open http://localhost:8123/harness.html (`?house=/local/other/` for another house folder). Every call is in
+     `window.calls`, and on the page. -->
+<style>
+  body { margin: 0; padding: 16px; background: #111; color: #ddd; font: 13px/1.4 -apple-system, system-ui, sans-serif; }
+  home-io-card { display: block; max-width: 900px; }
+  pre { max-width: 900px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<home-io-card id="card"></home-io-card>
+<pre id="log"></pre>
+<script type="module">
+import '/hacsfiles/home-io-card/home-io-card.js';
+
+const q = new URLSearchParams(location.search);
+const st = (state, attributes = {}) => ({ state, attributes, last_changed: new Date().toISOString() });
+const states = {
+  'light.kitchen_cans': st('off', { friendly_name: 'Kitchen Cans' }),
+  'light.family_room_lamps': st('on', { friendly_name: 'Family Room Lamps', brightness: 115 }),
+  'light.porch_lights': st('on', { friendly_name: 'Porch Lights', brightness: 255 }),
+  'light.hallway': st('off', { friendly_name: 'Hallway' }),
+  'switch.fireplace': st('off', { friendly_name: 'Fireplace' }),
+  'switch.coffee_maker': st('on', { friendly_name: 'Coffee Maker', device_class: 'outlet' }),
+  'lock.front_door': st('locked', { friendly_name: 'Front Door' }),
+  'cover.garage_door': st('closed', { friendly_name: 'Garage Door', device_class: 'garage' }),
+  'cover.family_room_shades': st('open', { friendly_name: 'Family Room Shades', device_class: 'shade', current_position: 60, supported_features: 15 }),
+  'binary_sensor.foyer': st('off', { friendly_name: 'Foyer', device_class: 'motion' }),
+  'sensor.family_room': st('22.4', { friendly_name: 'Family Room', device_class: 'temperature', unit_of_measurement: '°C' }),
+  'climate.primary_bedroom': st('heat', { friendly_name: 'Primary Bedroom', current_temperature: 69, temperature: 68, min_temp: 45, max_temp: 95 }),
+  'alarm_control_panel.home': st('armed_away', { friendly_name: 'Home Alarm' }),
+};
+const calls = window.calls = [];
+const log = document.getElementById('log');
+const card = document.getElementById('card');
+
+function hass() {
+  return {
+    states: { ...states },
+    entities: {}, devices: {}, areas: {},
+    config: { unit_system: { temperature: '°F' } },
+    callService: async (domain, service, data = {}, target = {}) => {
+      const id = target.entity_id;
+      calls.push({ domain, service, data, target });
+      log.textContent += `${domain}.${service} ${id} ${JSON.stringify(data)}\n`;
+      const s = states[id];
+      if (s) {
+        const set = (state, a = {}) => { states[id] = st(state, { ...s.attributes, ...a }); };
+        if (service === 'turn_on') set('on', data.brightness_pct ? { brightness: Math.round(data.brightness_pct * 2.55) } : {});
+        if (service === 'turn_off') set('off');
+        if (service === 'lock' || service === 'unlock') set(service + 'ed');
+        if (service === 'open_cover' || service === 'close_cover') set(service === 'open_cover' ? 'open' : 'closed');
+        if (service === 'set_cover_position') set(data.position ? 'open' : 'closed', { current_position: data.position });
+        if (service === 'set_temperature') set(s.state, { temperature: data.temperature });
+      }
+      // (Home Assistant's frontend hands every card a new `hass` when a state changes)
+      setTimeout(() => { card.hass = hass(); }, 50);
+    },
+  };
+}
+
+card.setConfig({ house: q.get('house') || '/local/homeio/', height: 560, ...(q.get('floor') ? { floor: q.get('floor') } : {}) });
+card.hass = hass();
+window.harness = { card, states, hass };
+</script>
+</body>
+</html>

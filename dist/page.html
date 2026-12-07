@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Home.io">
+<meta name="theme-color" content="#0e1320">
+<title>Home.io</title>
+<!-- Floor Plan on the Web's 3D page, served by the home hub (PlanWeb.swift): the house from `model.glb`, its rooms and
+     accessories from `home` (asked again every 2 s), commands to `do/<id>/<verb>`. No setup, no storage, nothing from
+     anywhere but the hub. Opened with `?local`, the same page gets all of that from `local.js` instead (a house file
+     and Home Assistant on this device; homeio-web/ in the repository), which the hub never serves. Opened with `?card`,
+     from `card-source.js`: the Home Assistant dashboard card (ha-card/ in the repository). -->
+<style>
+  :root { --amber: #f5a623; --lamp: #ffd27a; --ink: #f4f1ea; --glass: rgba(22, 27, 40, .56); --edge: rgba(255, 255, 255, .18); --green: #5fd38d; --red: #ff6b5e; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1320; color: var(--ink); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    font: 15px/1.35 -apple-system, "SF Pro Text", Roboto, "Segoe UI", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .glass { background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); box-shadow: 0 6px 22px rgba(0, 0, 0, .22); }
+  .lit { background: linear-gradient(180deg, #ffeec4, var(--lamp)) !important; color: #2a1c00 !important; border-color: transparent !important; box-shadow: 0 0 24px rgba(255, 200, 100, .7) !important; }
+  #top { position: fixed; top: max(12px, env(safe-area-inset-top)); left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; pointer-events: none; }
+  #top > * { pointer-events: auto; }
+  #status { border-radius: 999px; padding: 9px 16px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #status small { font-weight: 500; opacity: .72; margin-left: 7px; letter-spacing: 0; }
+  .round { flex: none; width: 42px; height: 42px; border-radius: 50%; color: var(--ink); display: grid; place-items: center; cursor: pointer; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #back { display: none; } body.inroom #back { display: grid; }
+  #sky { margin-left: auto; }
+  #floors { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(16px, env(safe-area-inset-bottom)); display: flex; gap: 4px; padding: 4px; border-radius: 999px;
+    max-width: calc(100% - 32px); overflow-x: auto; scrollbar-width: none; }
+  #floors:empty { display: none; }
+  #floors button { border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  #floors button.on { background: linear-gradient(180deg, #ffe2a3, var(--amber)); color: #2a1c00; }
+  @media (max-width: 480px) { #floors button { padding: 9px 10px; font-size: 14px; } }
+  #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .room { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; border-radius: 999px; padding: 5px 11px;
+    font-size: 12px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; transition: background .2s, color .2s, box-shadow .2s, opacity .2s; }
+  .room.empty { opacity: .5; }
+  .room i { font-style: normal; font-weight: 600; opacity: .7; margin-left: 5px; }
+  .dev { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+    color: var(--ink); transition: background .2s, color .2s, box-shadow .2s; }
+  .dev b { position: absolute; top: 47px; left: 50%; transform: translateX(-50%); font-size: 10.5px; font-weight: 600; white-space: nowrap; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); color: #fff; pointer-events: none; }
+  .dev.secure { color: var(--green); } .dev.open { color: #ffb347; } .dev.alarm { background: var(--red) !important; color: #fff; }
+  .dev.gone { opacity: .45; }
+  #card { position: fixed; left: 16px; right: 16px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 76px)); max-width: 400px; margin: 0 auto; border-radius: 26px; padding: 18px; display: none; }
+  #card.open { display: block; }
+  #card h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+  #card .where { opacity: .7; font-size: 13px; margin: 2px 0 0; }
+  #card .big { font-size: 34px; font-weight: 700; letter-spacing: -.03em; margin: 10px 0 2px; }
+  #card .row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+  button.pill { flex: 1; padding: 12px; border-radius: 999px; border: 1px solid var(--edge); background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+  button.pill.go { background: linear-gradient(180deg, #ffe2a3, var(--amber)); color: #2a1c00; border-color: transparent; }
+  #card input[type=range] { flex: 1; accent-color: var(--amber); height: 30px; }
+  #card .note { font-size: 12.5px; opacity: .75; margin: 12px 0 0; }
+  #card .dots { font-size: 26px; letter-spacing: 8px; min-height: 36px; margin-top: 8px; }
+  #card .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  #card .pad button { padding: 13px 0; border-radius: 22px; border: 1px solid var(--edge); background: rgba(255, 255, 255, .06); color: var(--ink); font: inherit; font-size: 20px; font-weight: 600; cursor: pointer; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; font-weight: 600; background: #0e1320; }
+</style>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="labels"></div>
+<div id="top">
+  <div id="back" class="glass round" title="Back to the house"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div>
+  <div id="status" class="glass"><span id="title">Home.io</span><small id="sub"></small></div>
+  <div id="sky" class="glass round" title="Day or night"></div>
+</div>
+<div id="floors" class="glass"></div>
+<div id="card" class="glass"></div>
+<div id="load">Loading the house…</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from './lib/OrbitControls.js';
+import { GLTFLoader } from './lib/GLTFLoader.js';
+
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const svg = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
+const ICON = {
+  light: '<circle cx="12" cy="10" r="5.5"/><path d="M10 18h4M10.6 21h2.8"/>',
+  outlet: '<rect x="6.5" y="3.5" width="11" height="17" rx="3"/><path d="M10 9v3M14 9v3"/>',
+  toggle: '<rect x="6.5" y="3.5" width="11" height="17" rx="3"/><path d="M12 8v5"/>',
+  fan: '<circle cx="12" cy="12" r="2"/><path d="M12 10V4a3 3 0 0 1 3 3M14 12h6a3 3 0 0 1-3 3M12 14v6a3 3 0 0 1-3-3M10 12H4a3 3 0 0 1 3-3"/>',
+  lock: '<rect x="6" y="11" width="12" height="9" rx="2.2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
+  contact: '<rect x="7" y="3" width="10" height="18" rx="1.2"/><circle cx="14.3" cy="12" r=".7"/>',
+  motion: '<circle cx="12" cy="5" r="2"/><path d="M9 21l2-6-2-3 3-3 3 3h3M11 15l3 2v4"/>',
+  thermostat: '<path d="M12 3a2 2 0 0 0-2 2v9.5a4 4 0 1 0 4 0V5a2 2 0 0 0-2-2z"/>',
+  sensor: '<circle cx="12" cy="12" r="3"/><path d="M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12"/>',
+  garage: '<path d="M3 11l9-6 9 6v9H3zM7 20v-6h10v6M7 17h10"/>',
+  speaker: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><circle cx="12" cy="14" r="2.5"/><path d="M12 7v.3"/>',
+  camera: '<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/>',
+  blinds: '<path d="M5 5h14M6 9h12M6 12h12M6 15h12M12 15v4"/>',
+  alarm: '<path d="M12 4l9 16H3zM12 10v5M12 17.6v.3"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.500 4 8 8 0 1 0 20 14.5z"/>',
+};
+const SWITCHED = ['light', 'outlet', 'toggle', 'fan'];
+
+// ---- where the house and its accessories come from: the home hub that serves this page, or, with `?local`, local.js,
+// or, with `?card`, card-source.js
+const hub = {
+  home: async () => { const r = await fetch('home', { cache: 'no-store' }); if (!r.ok) throw r.status; return r.json(); },
+  act: async (id, verb, n, pin) => (await fetch(`do/${encodeURIComponent(id)}/${verb}${n == null ? '' : '/' + n}`, { method: 'POST', cache: 'no-store', headers: pin ? { 'X-Home-Pin': pin } : {} })).status,
+  model: mv => 'model.glb?v=' + mv,
+  text: { waiting: 'Waiting for Home.io on the home hub…', stale: 'Not reaching Home.io', noPin: 'Set a PIN in Home.io on the home hub first.',
+    locksOff: 'To use this from the page, turn on Locks and Garage Doors in Home.io on the home hub.' },
+};
+const source = q.has('card') ? (await import('./card-source.js')).source : q.has('local') ? (await import('./local.js')).source : hub;
+
+// ---- the 3D view
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.3, 800);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.09; controls.maxPolarAngle = Math.PI * 0.49; controls.minDistance = 2.5;
+const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x77705f, 1), sun = new THREE.DirectionalLight(0xfff0d8, 1);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+scene.add(hemi, sun, sun.target);
+// a fixed handful of lamps shared by the lit rooms nearest the view: the count never changes, so nothing recompiles
+const lamps = Array.from({ length: 6 }, () => { const l = new THREE.PointLight(0xffd39a, 0, 9, 1.5); scene.add(l); return l; });
+const cut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);       // a floor is shown by cutting the house off just above it
+
+function skyTexture(top, low) {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256; const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, top); grad.addColorStop(0.55, low); grad.addColorStop(1, low); g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const skies = { day: skyTexture('#4f8fdc', '#cfe2f4'), night: skyTexture('#04060e', '#141c36') };
+
+// ---- state
+const hour = new Date().getHours();
+let home = null, rooms = [], devices = [], floors = [], floor = 'all', night = q.has('sky') ? q.get('sky') === 'night' : hour < 6 || hour >= 19;
+let inRoom = null, stale = false, span = 20, homeView = null, fly = null, shape = '';
+const lampMeshes = [], card = { id: null, pin: null };
+
+function setSky() {
+  const day = !night;
+  scene.background = day ? skies.day : skies.night;
+  scene.fog = new THREE.Fog(day ? 0xcfe2f4 : 0x141c36, span * 4, span * 14);
+  hemi.intensity = day ? 1.3 : 0.42; hemi.color.set(day ? 0xdfe9ff : 0x8fa2d8);
+  sun.intensity = day ? 2.6 : 0.4; sun.color.set(day ? 0xfff0d8 : 0x9db4ff);
+  renderer.toneMappingExposure = day ? 0.95 : 1.25;
+  $('sky').innerHTML = svg(day ? ICON.moon : ICON.sun);
+}
+
+function showFloor(f, keepRoom) {
+  floor = f; if (!keepRoom) leaveRoom(true);
+  const i = floors.findIndex(x => x.id === f);
+  renderer.clippingPlanes = i < 0 ? [] : [cut];
+  // (under the ceiling: the slab between two floors is a foot thick)
+  if (i >= 0) cut.constant = Math.min(floors[i].elevation + 2.45, i + 1 < floors.length ? floors[i + 1].elevation - 0.35 : Infinity);
+  for (const b of $('floors').children) b.classList.toggle('on', b.dataset.f === f);
+  draw();
+}
+
+const onFloor = x => floor === 'all' ? floors.length < 2 : x.floor === floor;
+const stateOf = d => ({ lit: !!d.on && SWITCHED.includes(d.kind) || !!d.playing,
+  secure: d.kind === 'lock' ? d.locked : d.kind === 'garage' || d.kind === 'contact' ? (d.open == null ? null : !d.open) : null });
+const valueOf = d => d.kind === 'thermostat' || d.kind === 'sensor' ? (d.temp || (d.humidity != null ? d.humidity + '%' : '')) : '';
+
+function draw() {
+  let on = 0;
+  for (const r of rooms) {
+    const mine = devices.filter(d => d.roomId === r.id), lights = mine.filter(d => d.kind === 'light');
+    r.lit = lights.some(d => d.on); on += lights.filter(d => d.on).length;
+    r.el.style.display = onFloor(r) && !inRoom ? '' : 'none';
+    r.el.className = 'room glass' + (r.lit ? ' lit' : '') + (mine.length ? '' : ' empty');
+    r.el.firstChild.textContent = r.name; r.el.lastChild.textContent = mine.length || '';
+  }
+  for (const m of lampMeshes) { const isLit = !!m.room?.lit; for (const mm of [].concat(m.mesh.material)) { mm.emissive.set(isLit ? 0xffc46b : 0x000000); mm.emissiveIntensity = isLit ? 2.4 : 0; } }
+  for (const d of devices) {
+    const s = stateOf(d), v = valueOf(d);
+    d.el.style.display = (source.showAll?.() ? floor === 'all' || d.floor === floor : inRoom && d.roomId === inRoom.id) ? '' : 'none';
+    d.el.className = 'dev glass' + (s.lit ? ' lit' : '') + (d.alarm ? ' alarm' : s.secure === true ? ' secure' : s.secure === false ? ' open' : '') + (d.ok ? '' : ' gone');
+    d.el.lastChild.textContent = v ? `${d.name} · ${v}` : d.name;
+  }
+  const shown = rooms.filter(r => r.lit && (floor === 'all' || floors.findIndex(f => f.id === r.floor) <= floors.findIndex(f => f.id === floor)))
+    .sort((a, b) => a.at.distanceToSquared(controls.target) - b.at.distanceToSquared(controls.target));
+  lamps.forEach((l, i) => { const r = shown[i]; l.intensity = r ? (night ? 16 : 5) : 0; if (r) l.position.set(r.at.x, r.at.y + 0.9, r.at.z); });
+  $('title').textContent = inRoom ? inRoom.name : home?.name || 'Home.io';
+  const count = inRoom ? devices.filter(d => d.roomId === inRoom.id).length : 0;
+  $('sub').textContent = stale ? source.text.stale : inRoom ? `${count} accessor${count === 1 ? 'y' : 'ies'}` : on ? `${on} light${on > 1 ? 's' : ''} on` : 'All lights off';
+  if (card.id) drawCard();
+}
+
+// ---- moving the camera
+// (a page opened with no size yet, in a hidden tab or a widget not laid out: 0 / 0 put the camera nowhere, for good)
+function aspect() { return innerWidth / innerHeight || 1.6; }
+function flyTo(target, pos, ms = 650) { fly = { t0: performance.now(), ms, fromT: controls.target.clone(), fromP: camera.position.clone(), toT: target.clone(), toP: pos.clone() }; }
+function enterRoom(r) {
+  if (!devices.some(d => d.roomId === r.id)) return;
+  inRoom = r; document.body.classList.add('inroom'); closeCard();
+  if (floors.length > 1 && floor !== r.floor) showFloor(r.floor, true);
+  const w = Math.max(r.max[0] - r.min[0], r.max[2] - r.min[2], 3.2) * Math.max(1, 1.2 / aspect());
+  const dir = camera.position.clone().sub(controls.target).setY(0).normalize();
+  flyTo(r.at, r.at.clone().add(dir.multiplyScalar(w * 0.9)).add(new THREE.Vector3(0, w * 1.55, 0)));
+  draw();
+}
+function leaveRoom(quiet) {
+  if (!inRoom) return; inRoom = null; document.body.classList.remove('inroom'); closeCard();
+  if (!quiet) { flyTo(homeView.t, homeView.p); draw(); }
+}
+
+// ---- commands
+async function send(d, verb, n, pin) {
+  try {
+    const st = await source.act(d.id, verb, n, pin);
+    if (st === 200) poll();
+    return st;
+  } catch { stale = true; draw(); return 0; }
+}
+const can = (d, verb) => d.can.includes(verb);
+
+// ---- the accessory card
+function closeCard() { card.id = null; card.pin = null; $('card').classList.remove('open'); }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function drawCard() {
+  const d = devices.find(x => x.id === card.id), box = $('card'); if (!d) return closeCard();
+  if (box.contains(document.activeElement) && document.activeElement.type === 'range') return;       // (not while a finger is on the slider)
+  const s = stateOf(d), r = rooms.find(r => r.id === d.roomId);
+  box.textContent = ''; box.append(el('h2', '', d.name), el('p', 'where', d.room || r?.name || ''));
+  const big = t => box.append(el('div', 'big', t));
+  const row = (...btns) => { const w = el('div', 'row'); for (const [text, go, fn] of btns) { const b = el('button', 'pill' + (go ? ' go' : ''), text); b.onclick = fn; w.append(b); } box.append(w); };
+  const note = t => box.append(el('p', 'note', t));
+  if (card.pin != null) return drawPad(d, box);
+  if (!d.ok) { big('No Response'); }
+  else if (d.kind === 'light') {
+    big(d.on ? (d.bright != null ? d.bright + '%' : 'On') : 'Off');
+    if (can(d, 'bright')) { const w = el('div', 'row'), i = el('input'); i.type = 'range'; i.min = 1; i.max = 100; i.value = d.on ? d.bright || 100 : 1; i.onchange = () => { i.blur(); send(d, 'bright', +i.value); }; w.append(i); box.append(w); }
+    if (can(d, 'toggle')) row([d.on ? 'Turn Off' : 'Turn On', !d.on, () => send(d, 'toggle')]);
+  }
+  else if (SWITCHED.includes(d.kind)) { big(d.on ? 'On' : 'Off'); if (can(d, 'toggle')) row([d.on ? 'Turn Off' : 'Turn On', !d.on, () => send(d, 'toggle')]); }
+  else if (d.kind === 'thermostat') {
+    big(d.temp || '—'); if (d.target) box.append(el('p', 'where', 'Set to ' + d.target));
+    if (can(d, 'temp')) { const to = k => send(d, 'temp', Math.round((d.targetC + k * home.step) * 10)); row(['−', false, () => to(-1)], ['+', false, () => to(1)]); }
+  }
+  else if (d.kind === 'lock') {
+    big(d.locked == null ? '—' : d.locked ? 'Locked' : 'Unlocked');
+    if (can(d, 'lock')) row(['Lock', true, () => send(d, 'lock')]);
+    if (can(d, 'unlock')) row(['Unlock…', false, () => { card.pin = ''; card.verb = 'unlock'; card.why = ''; drawCard(); }]);
+  }
+  else if (d.kind === 'garage') {
+    big(d.open == null ? '—' : d.open ? 'Open' : 'Closed');
+    if (can(d, 'close')) row(['Close', true, () => send(d, 'close')]);
+    if (can(d, 'open')) row(['Open…', false, () => { card.pin = ''; card.verb = 'open'; card.why = ''; drawCard(); }]);
+  }
+  else if (d.kind === 'blinds') { big(d.pos != null ? d.pos + '% open' : d.open ? 'Open' : 'Closed'); if (can(d, 'open')) row(['Close', false, () => send(d, 'close')], ['Open', false, () => send(d, 'open')]); }
+  else big(d.alarm ? 'Detected' : valueOf(d) || (d.kind === 'contact' ? (d.open ? 'Open' : 'Closed') : d.kind === 'motion' ? (d.motion ? 'Motion' : 'Clear') : d.playing ? 'Playing' : ''));
+  if (d.ok && !d.can.length && ['lock', 'garage'].includes(d.kind)) note(source.text.locksOff);
+  box.classList.add('open');
+}
+// the PIN pad for an unlock or a garage door opening: the code goes to the hub with the command, and the hub checks it
+function drawPad(d, box) {
+  if (source.confirm) return drawConfirm(d, box);
+  box.append(el('div', 'dots', '•'.repeat(card.pin.length)), el('p', 'note', card.why || (home.pin ? `Enter your Home.io PIN to ${card.verb} ${d.name}.` : source.text.noPin)));
+  const pad = el('div', 'pad');
+  for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Cancel', '0', 'OK']) {
+    const b = el('button', '', k); if (k.length > 1) b.style.fontSize = '15px';
+    b.onclick = async () => {
+      if (k === 'Cancel') { card.pin = null; return drawCard(); }
+      if (k !== 'OK') { if (card.pin.length < 8) card.pin += k; card.why = ''; return drawCard(); }
+      if (card.pin.length < 4) return;
+      const code = card.pin; card.pin = ''; card.why = 'Checking…'; drawCard();
+      const st = await send(d, card.verb, null, code);
+      if (st === 200) { card.pin = null; card.why = ''; }
+      else card.why = st === 401 ? 'Wrong code.' : st === 429 ? 'Too many wrong codes. Try again later.' : st === 403 ? source.text.noPin : "That didn't go through.";
+      drawCard();
+    };
+    pad.append(b);
+  }
+  box.append(pad); box.classList.add('open');
+}
+// (where the source knows who is asking, as the dashboard card does: a confirming tap instead of the PIN)
+function drawConfirm(d, box) {
+  const c = source.confirm(card.verb, d.name);
+  box.append(el('p', 'note', card.why || c.why));
+  const w = el('div', 'row'), no = el('button', 'pill', 'Cancel'), yes = el('button', 'pill go', c.verb);
+  no.onclick = () => { card.pin = null; drawCard(); };
+  yes.onclick = async () => {
+    card.why = 'Sending…'; drawCard();
+    const st = await send(d, card.verb, null, c.code);
+    if (st === 200) { card.pin = null; card.why = ''; } else card.why = "That didn't go through.";
+    drawCard();
+  };
+  w.append(no, yes); box.append(w); box.classList.add('open');
+}
+function tapDevice(d) {
+  if (source.tapDevice?.(d)) return;
+  if (!d.ok) return;
+  if (SWITCHED.includes(d.kind) && can(d, 'toggle')) { if (card.id && card.id !== d.id) closeCard(); send(d, 'toggle'); }
+  else { card.id = d.id; card.pin = null; draw(); }
+}
+function holdDevice(d) { card.id = d.id; card.pin = null; draw(); }
+
+// ---- the home: asked again every 2 s
+const roomAt = d => { const list = rooms.filter(r => !d.floor || r.floor === d.floor), p = d.at;
+  return list.find(r => p[0] >= r.min[0] && p[0] <= r.max[0] && p[2] >= r.min[2] && p[2] <= r.max[2]) || list.sort((a, b) => Math.hypot(a.center[0] - p[0], a.center[2] - p[2]) - Math.hypot(b.center[0] - p[0], b.center[2] - p[2]))[0]; };
+function take(j) {
+  if (home && j.mv !== home.mv) return location.reload();          // (the house itself changed)
+  home = j; stale = false;
+  const key = JSON.stringify([j.rooms, j.floors, j.devices.map(d => [d.id, d.at, d.kind])]);
+  if (key !== shape) {
+    shape = key; $('labels').textContent = '';
+    floors = j.floors;
+    const elev = Object.fromEntries(floors.map(f => [f.id, f.elevation]));
+    rooms = j.rooms.map(r => { const e = el('div', 'room glass'); e.append(el('span'), el('i')); const room = { ...r, el: e, at: new THREE.Vector3(r.center[0], (elev[r.floor] || 0) + 1.1, r.center[2]) };
+      e.onclick = () => enterRoom(room); $('labels').append(e); return room; });
+    devices = j.devices.map(d => {
+      const e = el('div', 'dev glass'); e.innerHTML = svg(ICON[d.alarm ? 'alarm' : d.kind] || ICON.sensor); e.append(el('b')); $('labels').append(e);
+      const dev = { ...d, el: e, pos: d.pos, at3: new THREE.Vector3(...d.at) }; dev.roomId = roomAt(d)?.id;
+      let held = null;
+      e.onpointerdown = () => { held = setTimeout(() => { held = null; holdDevice(dev); }, 450); };
+      e.onpointerup = () => { if (held) { clearTimeout(held); held = null; tapDevice(dev); } };
+      e.onpointerleave = () => { clearTimeout(held); held = null; };
+      e.oncontextmenu = ev => ev.preventDefault();
+      return dev;
+    });
+    if (inRoom) inRoom = rooms.find(r => r.id === inRoom.id) || null;
+    $('floors').textContent = '';
+    if (floors.length > 1) for (const [id, name] of [['all', 'Whole House'], ...floors.slice().reverse().map(f => [f.id, f.name])]) { const b = el('button', '', name); b.dataset.f = id; b.onclick = () => showFloor(id); $('floors').append(b); }
+    for (const m of lampMeshes) m.room = roomAt({ at: [m.at.x, 0, m.at.z], floor: floors.slice().reverse().find(f => f.elevation <= m.at.y + 0.3)?.id });
+    showFloor(floors.some(f => f.id === floor) ? floor : 'all', true);
+  } else for (const d of devices) Object.assign(d, j.devices.find(x => x.id === d.id));
+  draw();
+}
+async function poll() {
+  try { take(await source.home()); }
+  catch { if (!stale) { stale = true; draw(); } }
+}
+
+// ---- load the house
+let first;
+for (let tries = 0; !first; tries++) {
+  try { first = await source.home(); } catch {}
+  if (!first) { $('load').textContent = tries > 2 ? source.text.waiting : 'Loading the house…'; await new Promise(r => setTimeout(r, 2000)); }
+}
+let house = null;
+if (first.model) {
+  let gltf;
+  for (let tries = 0; !gltf; tries++) { try { gltf = await new GLTFLoader().loadAsync(source.model(first.mv)); } catch { await new Promise(r => setTimeout(r, 2000)); } }
+  house = gltf.scene; scene.add(gltf.scene); gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const name = o.name || o.parent?.name || '', see = [].concat(o.material).some(m => m.transparent);
+    o.castShadow = !see; o.receiveShadow = !see;
+    if (/^LIGHT__/.test(name) || /^LIGHT__/.test(o.parent?.name || '')) {
+      o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
+      lampMeshes.push({ mesh: o, at: new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()) });
+    }
+    for (const m of [].concat(o.material)) { m.metalness = Math.min(m.metalness, 0.15); m.roughness = Math.max(m.roughness, 0.5); }      // (no surroundings to mirror here)
+  });
+  const box = new THREE.Box3().setFromObject(gltf.scene), size = box.getSize(new THREE.Vector3());
+  // (a lawn or a street under the house can be very wide: the house itself is what the view is sized to)
+  span = Math.min(Math.max(size.x, size.z), 45) || 20;
+  // (where the plan has rooms, they say how big the house is)
+  const inside = first.rooms.filter(r => (r.max[0] - r.min[0]) * (r.max[2] - r.min[2]) < 60);      // (not the yard or the driveway)
+  const xs = inside.flatMap(r => [r.min[0], r.max[0]]), zs = inside.flatMap(r => [r.min[2], r.max[2]]);
+  if (xs.length) span = Math.min(span, Math.max(12, Math.min(Math.max(...xs) - Math.min(...xs), 40), Math.min(Math.max(...zs) - Math.min(...zs), 40)));
+} else $('sub').textContent = 'This plan has no 3D model';
+const focus = new THREE.Vector3(...first.focus);
+Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 1, far: span * 5 }); sun.shadow.camera.updateProjectionMatrix();
+sun.position.copy(focus).add(new THREE.Vector3(-0.9, 1.4, 0.8).multiplyScalar(span * 1.2)); sun.target.position.copy(focus);
+controls.target.copy(focus); controls.maxDistance = span * 6;
+// a tall phone screen stands farther back so the whole house fits across it
+camera.position.copy(focus).add(new THREE.Vector3(-0.45, 0.6, 0.95).multiplyScalar(span * 1.5 * Math.min(1.7, Math.max(1.1, 0.8 / aspect()))));
+homeView = { t: controls.target.clone(), p: camera.position.clone() };
+setSky(); take(first);
+if (floors.length === 1) showFloor('all', true);
+setInterval(poll, 2000);
+
+$('sky').onclick = () => { night = !night; setSky(); draw(); };
+$('back').onclick = () => leaveRoom();
+// a tap on the house itself (not a drag) closes the card, then leaves the room
+let down = null;
+canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; fly = null; });
+canvas.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6 || performance.now() - down.t > 350) return;
+  if (source.tapHouse?.(e)) return;
+  if (card.id) { closeCard(); draw(); } else leaveRoom();
+});
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = aspect(); camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+const v = new THREE.Vector3();
+function pin(e, at) {
+  v.copy(at).project(camera);
+  e.style.left = (v.x * .5 + .5) * innerWidth + 'px'; e.style.top = (-v.y * .5 + .5) * innerHeight + 'px';
+  e.style.visibility = v.z < 1 ? 'visible' : 'hidden';
+}
+const frame = now => {
+  if (fly) { const k = Math.min(1, (now - fly.t0) / fly.ms), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    controls.target.lerpVectors(fly.fromT, fly.toT, e); camera.position.lerpVectors(fly.fromP, fly.toP, e); if (k === 1) fly = null; }
+  controls.update();
+  for (const r of rooms) if (r.el.style.display !== 'none') pin(r.el, r.at);
+  for (const d of devices) if (d.el.style.display !== 'none') pin(d.el, d.at3);
+  renderer.render(scene, camera);
+};
+renderer.setAnimationLoop(frame);
+$('load').remove();
+window.homeio = { camera, controls, scene, renderer, frame, get span() { return span; }, get rooms() { return rooms; }, get devices() { return devices; }, enterRoom, tapDevice, holdDevice, showFloor,
+  house, get floor() { return floor; }, get floors() { return floors; }, get inRoom() { return inRoom; }, refresh: poll, draw, closeCard, THREE };
+source.ready?.(window.homeio);
+if (q.get('room')) { const r = rooms.find(r => r.name === q.get('room')); if (r) enterRoom(r); }
+</script>
+</body>
+</html>
